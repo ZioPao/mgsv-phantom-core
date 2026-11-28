@@ -109,6 +109,19 @@ inline Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader(ID3D11Device* devic
     return made;
 }
 
+// A geometry shader without stream output.
+inline Microsoft::WRL::ComPtr<ID3D11GeometryShader> geometryShader(ID3D11Device* device, const Shader& shader, const char* name)
+{
+    const auto bytecode = bytecodeOf(shader);
+    Microsoft::WRL::ComPtr<ID3D11GeometryShader> made;
+    check(device->CreateGeometryShader(bytecode.bytes, bytecode.size, nullptr, made.GetAddressOf()), name);
+#if PHANTOM_DEV_SHADERS
+    watchShader(shader, device, made.Get());
+#endif
+
+    return made;
+}
+
 inline Microsoft::WRL::ComPtr<ID3D11VertexShader> vertexShader(ID3D11Device* device, const Shader& shader, const char* name)
 {
     const auto bytecode = bytecodeOf(shader);

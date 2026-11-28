@@ -58,12 +58,14 @@ std::atomic<std::uint64_t> bound{0}, swapped{0};
 using SetPixelShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11PixelShader*, ID3D11ClassInstance* const*, UINT);
 using SetVertexShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11VertexShader*, ID3D11ClassInstance* const*, UINT);
 using SetComputeShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11ComputeShader*, ID3D11ClassInstance* const*, UINT);
+using SetGeometryShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11GeometryShader*, ID3D11ClassInstance* const*, UINT);
 // One set a table: the immediate context's, and the deferred contexts' the game records most of its frame on,
 // which are another class with functions of their own.
 constexpr std::size_t Tables = 2;
 SetPixelShader originalPixel[Tables]{};
 SetVertexShader originalVertex[Tables]{};
 SetComputeShader originalCompute[Tables]{};
+SetGeometryShader originalGeometry[Tables]{};
 bool hooked{}; // Under watchedMutex.
 
 template<class Object> Object* newestOf(Object* shader) noexcept
@@ -98,6 +100,12 @@ void STDMETHODCALLTYPE setComputeShader(ID3D11DeviceContext* context, ID3D11Comp
     originalCompute[Table](context, newestOf(shader), instances, count);
 }
 
+template<std::size_t Table>
+void STDMETHODCALLTYPE setGeometryShader(ID3D11DeviceContext* context, ID3D11GeometryShader* shader, ID3D11ClassInstance* const* instances, UINT count)
+{
+    originalGeometry[Table](context, newestOf(shader), instances, count);
+}
+
 // The module a function lives in, for the log.
 std::string moduleOf(const void* function)
 {
@@ -111,7 +119,7 @@ std::string moduleOf(const void* function)
 }
 
 // Slots in ID3D11DeviceContext's table, as d3d11.h orders it: IUnknown's 3 and ID3D11DeviceChild's 4 come first.
-constexpr std::size_t PixelSlot = 9, VertexSlot = 11, ComputeSlot = 69;
+constexpr std::size_t PixelSlot = 9, VertexSlot = 11, GeometrySlot = 23, ComputeSlot = 69;
 
 void* const* tableOf(ID3D11DeviceContext* context) noexcept
 {
@@ -125,6 +133,7 @@ template<std::size_t Table> bool hookTable(void* const* table, void* const* earl
 
     return (!fresh(PixelSlot) || game_code::hookAt(table[PixelSlot], &setPixelShader<Table>, originalPixel[Table]) == MH_OK)
         && (!fresh(VertexSlot) || game_code::hookAt(table[VertexSlot], &setVertexShader<Table>, originalVertex[Table]) == MH_OK)
+        && (!fresh(GeometrySlot) || game_code::hookAt(table[GeometrySlot], &setGeometryShader<Table>, originalGeometry[Table]) == MH_OK)
         && (!fresh(ComputeSlot) || game_code::hookAt(table[ComputeSlot], &setComputeShader<Table>, originalCompute[Table]) == MH_OK);
 }
 
@@ -142,7 +151,7 @@ bool hookContext(ID3D11DeviceContext* context)
     auto* const* immediate = tableOf(context);
     const bool done = hookTable<0>(immediate, nullptr) && hookTable<1>(tableOf(deferred.Get()), immediate);
     if (done)
-        log("Shader reload: watching the shaders' files; Set*Shader hooked in " + moduleOf(immediate[ComputeSlot]) + " (immediate) and "
+        log("Shader reload: watching the shaders' files; Set*Shader (pixel, vertex, geometry, compute) hooked in " + moduleOf(immediate[ComputeSlot]) + " (immediate) and "
             + moduleOf(tableOf(deferred.Get())[ComputeSlot]) + " (deferred)");
 
     return done;
@@ -180,6 +189,12 @@ ComPtr<ID3D11DeviceChild> make(ID3D11Device* device, const Shader& shader, ID3DB
         ComPtr<ID3D11VertexShader> vertex;
         result = device->CreateVertexShader(bytes, size, nullptr, vertex.GetAddressOf());
         made = vertex;
+    }
+    else if (profile.starts_with("gs"))
+    {
+        ComPtr<ID3D11GeometryShader> geometry;
+        result = device->CreateGeometryShader(bytes, size, nullptr, geometry.GetAddressOf());
+        made = geometry;
     }
     else if (profile.starts_with("cs"))
     {
