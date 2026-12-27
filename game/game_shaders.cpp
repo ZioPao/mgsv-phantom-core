@@ -3,6 +3,7 @@
 #include "log.hpp"
 #include "shader_bytecode.hpp"
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -20,12 +21,40 @@ using Microsoft::WRL::ComPtr;
 // The shaders the game created, by the object it binds, and the first of each row. Holding them keeps
 // their addresses from being reused.
 std::shared_mutex mutex;
+std::atomic<std::uint64_t> vertexRevision{1}, pixelRevision{1};
 std::unordered_map<IUnknown*, const GameShader*> rows;
 std::array<ComPtr<ID3D11PixelShader>, std::size(GameShaders)> firsts;
 std::unordered_map<IUnknown*, VertexShader> vertexShaders;
 std::unordered_map<IUnknown*, DXGI_FORMAT> positionFormats;
 std::unordered_map<IUnknown*, std::string> names; // A pixel shader's source name
 std::vector<ComPtr<IUnknown>> owners;
+
+// The last pipeline bound and vertex shader looked up on this thread; freed on forget.
+struct Looked
+{
+    std::uint64_t revision{};
+    IUnknown* pipeline{};
+    VertexShader kind{};
+};
+thread_local Looked lastVertexLookup;
+
+// What bind_pipeline last told this thread, for DrawnShader to read without a Direct3D call or lock.
+struct BoundPixel
+{
+    std::uint64_t revision{};
+    ID3D11DeviceContext* context{};
+    ID3D11PixelShader* shader{};
+    const GameShader* row{};
+    bool known{};
+};
+struct PixelLookup
+{
+    std::uint64_t revision{};
+    IUnknown* shader{};
+    const GameShader* row{};
+};
+thread_local BoundPixel boundPixel;
+thread_local PixelLookup lastPixelLookup;
 
 const GameShader* rowOf(std::string_view checksum)
 {
@@ -79,6 +108,7 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
 
             rows[shader] = row;
             owners.emplace_back(shader);
+            pixelRevision.fetch_add(1, std::memory_order_relaxed);
         }
 
         if (isFirst) log(std::string("Identified ") + row->name + ".");
@@ -100,6 +130,7 @@ void vertexShaderCreated(const void* code, std::size_t size, IUnknown* shader) n
         std::unique_lock lock(mutex);
         vertexShaders[shader] = kind;
         owners.emplace_back(shader);
+        vertexRevision.fetch_add(1, std::memory_order_relaxed);
     }
     catch (...)
     {
@@ -119,10 +150,44 @@ VertexShader vertexShaderOf(IUnknown* shader) noexcept
 {
     if (!shader) return VertexShader::Other;
 
+    const auto current = vertexRevision.load(std::memory_order_relaxed);
+    if (lastVertexLookup.revision == current && lastVertexLookup.pipeline == shader) return lastVertexLookup.kind;
+
     std::shared_lock lock(mutex);
     const auto found = vertexShaders.find(shader);
+    const auto kind = found != vertexShaders.end() ? found->second : VertexShader::Other;
+    lastVertexLookup = {current, shader, kind};
 
-    return found != vertexShaders.end() ? found->second : VertexShader::Other;
+    return kind;
+}
+
+void pixelShaderBound(ID3D11DeviceContext* context, IUnknown* shader) noexcept
+{
+    if (!context) return;
+
+    const auto current = pixelRevision.load(std::memory_order_relaxed);
+    const GameShader* row{};
+    if (shader)
+    {
+        if (lastPixelLookup.revision == current && lastPixelLookup.shader == shader)
+        {
+            row = lastPixelLookup.row;
+        }
+        else
+        {
+            std::shared_lock lock(mutex);
+            const auto found = rows.find(shader);
+            row = found != rows.end() ? found->second : nullptr;
+            lastPixelLookup = {current, shader, row};
+        }
+    }
+
+    boundPixel = {current, context, static_cast<ID3D11PixelShader*>(shader), row, true};
+}
+
+void pixelShaderContextFinished(ID3D11DeviceContext* context) noexcept
+{
+    if (boundPixel.context == context) boundPixel = {};
 }
 
 void inputLayoutCreated(IUnknown* layout, DXGI_FORMAT positionFormat) noexcept
@@ -158,6 +223,8 @@ ID3D11PixelShader* firstCreated(const GameShader& row) noexcept
 
 void forget() noexcept
 {
+    vertexRevision.fetch_add(1, std::memory_order_relaxed);
+    pixelRevision.fetch_add(1, std::memory_order_relaxed);
     std::unique_lock lock(mutex);
     rows.clear();
     vertexShaders.clear();
@@ -176,6 +243,13 @@ const GameShader* DrawnShader::row() noexcept
 ID3D11PixelShader* DrawnShader::object() noexcept
 {
     lookUp();
+    if (!shader && rawShader)
+    {
+        rawShader->AddRef();
+        shader.Attach(rawShader);
+        rawShader = nullptr;
+    }
+
     return shader.Get();
 }
 
@@ -184,6 +258,14 @@ void DrawnShader::lookUp() noexcept
     if (isLookedUp) return;
 
     isLookedUp = true;
+    const auto current = pixelRevision.load(std::memory_order_relaxed);
+    if (boundPixel.revision == current && boundPixel.context == context && boundPixel.known)
+    {
+        rawShader = boundPixel.shader;
+        found = boundPixel.row;
+        return;
+    }
+
     context->PSGetShader(shader.GetAddressOf(), nullptr, nullptr);
     if (!shader) return;
 

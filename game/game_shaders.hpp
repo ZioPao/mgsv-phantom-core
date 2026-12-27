@@ -263,6 +263,10 @@ enum class VertexShader : std::uint8_t { Other, Draw2D, Model, Vegetation, Terra
 // code they were patched from). Every shader the game creates from a row's code is known.
 void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) noexcept;
 void vertexShaderCreated(const void* code, std::size_t size, IUnknown* shader) noexcept;
+// The pixel shader bound to the context, on its recording thread; the draw's DrawnShader reads it without a call or lock.
+void pixelShaderBound(ID3D11DeviceContext* context, IUnknown* shader) noexcept;
+// FinishCommandList clears the context's state; the binding cached for it is stale.
+void pixelShaderContextFinished(ID3D11DeviceContext* context) noexcept;
 // Other for a shader the add-on does not know.
 VertexShader vertexShaderOf(IUnknown* shader) noexcept;
 // As the game creates an input layout: the format of its POSITION element, for a draw that decodes the vertices it
@@ -299,6 +303,7 @@ private:
     ID3D11DeviceContext* context;
 
     Microsoft::WRL::ComPtr<ID3D11PixelShader> shader;
+    ID3D11PixelShader* rawShader{}; // Bound shader held by the context; only AddRef'd for object()
     const GameShader* found{};
     bool isLookedUp{};
 };
