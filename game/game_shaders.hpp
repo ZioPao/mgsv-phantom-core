@@ -40,6 +40,7 @@ enum class GamePass : std::uint8_t
     ReflectionAdd,   // The screen-space reflections blended over the scene
     Glass,           // Glass, drawn forward, some before ReflectionAdd, most among the particles after it
     Mirror,          // A mirror, drawn forward: a painted picture of the room, or the mirror camera's
+    Rain,            // Falling rain, added over the scene: its drops and its scrolling sheets
     Exposure,        // The exposure's measure, in the list that follows the scene
     Reduce,          // The scene's quarter-size copy that bloom and the lens flares start from
     Copy,            // A plain copy the game makes anywhere
@@ -207,6 +208,10 @@ inline constexpr GameShader GameShaders[]{
     {.pass = GamePass::Glass, .name = "fox3dfw_glass_cnmref_col_prim", .checksum = "fd324a37839b9c695a91f0d73aac7331", .reflectionSlot = 11, .hasColorTexture = true},
     {.pass = GamePass::Mirror, .name = "fox3dfw_parallax_refrection", .checksum = "46a340cbba1237547c5e162312a59f1d", .reflectionSlot = 0},
     {.pass = GamePass::Mirror, .name = "fox3dfw_parallax_refrection_prim", .checksum = "1b3f595b05c25f9b4be89e8c4429ad07", .reflectionSlot = 0},
+
+    // Known by their names' starts too (rainRowOf): each has variants for its light and fog.
+    {GamePass::Rain, "Primitive_TppFxRain", "075a9683cff7574a8c5cffe37ae51677"},
+    {GamePass::Rain, "Prim_Poly_RainScroll", "0b640a719b4b03184bc271816d408b99"},
 
     {GamePass::Exposure, "Tonemap_Lum_Lacc", "e86626849058330a6cb46dc3c7e405d8"},
     {GamePass::Reduce, "CopyReductionX4", "e5b80b0a4d737e50533f9a058ffdca42"},

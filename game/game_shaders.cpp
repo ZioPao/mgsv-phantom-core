@@ -63,6 +63,13 @@ const GameShader* rowOf(std::string_view checksum)
     return found != std::end(GameShaders) ? found : nullptr;
 }
 
+const GameShader* rainRowOf(std::string_view name)
+{
+    const auto found = std::ranges::find_if(GameShaders, [&](const GameShader& row) { return row.pass == GamePass::Rain && name.starts_with(row.name); });
+
+    return found != std::end(GameShaders) ? found : nullptr;
+}
+
 std::size_t indexOf(const GameShader& row)
 {
     return static_cast<std::size_t>(&row - std::begin(GameShaders));
@@ -90,13 +97,14 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
     try
     {
         // Its source name, whatever else is known of it: the material's technique, for the developer's reports.
+        const auto name = sourceName(std::string_view(static_cast<const char*>(code), size), "_ps.hlsl");
         {
             const std::unique_lock lock(mutex);
-            const auto name = sourceName(std::string_view(static_cast<const char*>(code), size), "_ps.hlsl");
             if (!name.empty()) names[shader] = std::string(name);
         }
 
         const auto* row = rowOf(toHex(*checksum));
+        if (!row) row = rainRowOf(name);
         if (!row) return;
 
         bool isFirst{};
